@@ -1,0 +1,79 @@
+# Vorlage fürs Spiegel-Repo. Packt die ZIP-Blöcke einer Ebene als PMTiles und legt die Teildateien
+# und das unsignierte Manifest (`<ebene>-pm.json`) ins Release `release_tag`. Das Manifest wird
+# danach lokal signiert und ins Release `aktuell` gelegt:
+#     python -m kachelspiegel.hochladen --repo <konto>/<repo> --pm-freigeben karte --release-tag <tag>
+# Skript und Workflow legt `python -m kachelspiegel.hochladen --repo <konto>/<repo> --spiegel-ablegen`
+# ins Repo. Karte und Wege laufen getrennt (je ein Lauf), damit jeder unter der Zeitgrenze von 6 h bleibt.
+name: pmtiles
+
+on:
+  workflow_dispatch:
+    inputs:
+      ebene:
+        description: Ebene
+        type: choice
+        options: [karte, wege]
+        required: true
+      release_tag:
+        description: Release-Tag, z. B. pm-karte-2026-1 oder pm-wege-2026-1
+        type: string
+        required: true
+      stand:
+        description: Stand der Kachelkopie, JJJJ-MM-TT
+        type: string
+        required: true
+      manifest_url:
+        description: Bisheriges Manifest mit den ZIP-Blöcken (leer = Release aktuell von saintstar4/hikup-karten)
+        type: string
+        required: false
+      stufe8_9:
+        description: Stufen 8-9 von swisstopo holen
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  packen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Platz schaffen
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pakete
+        run: pip install pmtiles==3.8.1 pillow==13.0.0
+
+      - name: Packen und hochladen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EBENE: ${{ inputs.ebene }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          STAND: ${{ inputs.stand }}
+          MANIFEST_URL: ${{ inputs.manifest_url }}
+          STUFE8_9: ${{ inputs.stufe8_9 }}
+        run: |
+          if [ "$EBENE" = "karte" ]; then NAME=manifest.json; else NAME=wege.json; fi
+          if [ -z "$MANIFEST_URL" ]; then
+            # Die ZIP-Blöcke der Fassung 1 liegen weiter im Konto, nicht in der Organisation.
+            MANIFEST_URL="https://github.com/saintstar4/hikup-karten/releases/download/aktuell/${NAME}"
+          fi
+          EXTRA=""
+          if [ "$STUFE8_9" = "true" ]; then EXTRA="--stufe8-9-holen"; fi
+          python skripte/pmtiles_packen.py \
+            --ebene "$EBENE" --stand "$STAND" \
+            --manifest "$MANIFEST_URL" \
+            --repo "$GITHUB_REPOSITORY" --release-tag "$RELEASE_TAG" \
+            --aus "$RUNNER_TEMP/aus" --arbeit "$RUNNER_TEMP/arbeit" \
+            --hochladen $EXTRA
+          df -h /
